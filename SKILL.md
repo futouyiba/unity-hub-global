@@ -1,6 +1,6 @@
 ---
 name: unity-hub-global
-description: 在中国大陆/香港网络环境下把中国版 Unity Hub 换成真正的国际版，并修复登录仍跳转 id.unity.cn 的问题。典型动机：国区账号（手机号绑定的邮箱账号）被 block 后，换新邮箱也绕不开手机号牵连，必须迁移到 id.unity.com 用国际邮箱账号登录。当用户提到「Unity Hub 国区/中国版」「登录跳到 id.unity.cn」「想用国际版 Unity Hub」「unity.cn 重定向」「Unity Hub 装成了中国版」「Unity 账号被 block / 换邮箱也没用」等时使用。涵盖：识别国区构建、绕过 Akamai 地域重定向下载国际版、清理国区配置缓存、等长补丁 app.asar 强制回退国际版默认配置。
+description: 在中国大陆/香港网络环境下把中国版 Unity Hub 换成真正的国际版，修复登录跳 id.unity.cn 的问题，以及安装/迁移 Unity 编辑器到指定磁盘、绕过 CDN 地域限制装 Unity 6。典型动机：国区账号（手机号绑定的邮箱账号）被 block 后，换新邮箱也绕不开手机号牵连，必须迁移到 id.unity.com 用国际邮箱账号登录。当用户提到「Unity Hub 国区/中国版」「登录跳到 id.unity.cn」「想用国际版 Unity Hub」「unity.cn 重定向」「Unity Hub 装成了中国版」「Unity 账号被 block / 换邮箱也没用」「装最新版 Unity / Unity 6」「编辑器迁到别的盘 / 不要装 C 盘」等时使用。涵盖：识别国区构建、绕过 Akamai 地域重定向、清理国区配置缓存、等长补丁 app.asar、Release API 查版本、编辑器迁移与自定义安装路径。
 ---
 
 # Unity Hub 国际版替换与登录重定向修复
@@ -37,8 +37,13 @@ Unity 在中国大陆/香港地区运营独立的国区体系（unity.cn / unity
 6. **拉取失败会回退内置默认**：Hub 的 CloudConfig 拉取 404/失败时，日志记 `Fallback to default data`，使用编译进 app.asar 的国际版默认配置。这就是补丁方案的原理。
 7. **asar 补丁必须等长替换**：asar 内部用字节偏移定位文件，字符串变长 2 字节即全部错位损坏。用 Latin-1（codepage 28591）编码做字节↔字符无损转换后再 `.Replace()`。
 8. **Program Files 写入需管理员权限**。NSIS 安装器（`UnityHubSetup.exe /S /allusers`）自带 manifest 会自提权弹 UAC；脚本直接写 `app.asar` 需 `-Verb RunAs`。
-9. **Wayback Machine 存档可信**：`https://web.archive.org/web/<ts>id_/<url>`（`id_` 取原始字节）+ `Get-AuthenticodeSignature` 验证签发者为 `Unity Technologies SF`（美国总部）即可确认是官方原包。Wayback 存有该 exe 的历史快照。
-10. **国际版 Hub 的编辑器管理**：已装编辑器在 `C:\Program Files\Unity\Hub\Editor\<version>\`，国际版 Hub 自动识别，无需重装。
+9. **Wayback Machine 存档可信**：`https://web.archive.org/web/<ts>id_/<url>`（`id_` 取原始字节）+ `Get-AuthenticodeSignature` 验证签发者为 `Unity Technologies SF`（美国总部）即可确认是官方原包。Wayback 存有 Hub 安装包的快照。
+10. **国际版 Hub 的编辑器管理**：已装编辑器在 `<安装路径>\Hub\Editor\<version>\`，Hub 自动扫描发现，无需重装。
+11. **Unity 6+ 完全不在国区体系**：国区 releases 列表（被 307 后拿到的）最高只有 2022.3.x；`download.unitychina.cn` 上 Unity 6 安装包 404；Wayback 也没存过编辑器安装包。装 Unity 6 必须用**日本/美国/新加坡出口**的代理（香港出口仍被重定向）。
+12. **Unity Release API 不受地域重定向**：`https://services.api.unity.com/unity/editor/release/v1/releases?limit=6&order=RELEASE_DATE_DESC&stream=LTS&platform=WINDOWS&architecture=X86_64` 返回最新版本、changeset、官方直链和 downloadSize，大陆 IP 也能直连查询。
+13. **Hub 配置文件格式（大坑）**：`%APPDATA%\UnityHub\` 下的 `secondaryInstallPath.json`、`secondaryDownloadLocation.json` 由 electron-json-storage 读取，**整个文件必须是一个合法 JSON 值**（裸 JSON 字符串，如 `"A:\\Unity\\Hub\\Editor"`）。用 shell printf/heredoc 写极容易被反斜杠转义折叠成非法 JSON（Hub 报 `Invalid data` 并把配置重置为空）。**一律用文件写入工具（Write/Edit）写这类配置**。
+14. **编辑器发现机制**：Hub 扫描两个目录 —— 固定默认路径 `C:\Program Files\Unity\Hub\Editor` + `secondaryInstallPath` 指定的自定义路径，合并结果；`editors.json` 只存「手动定位」的编辑器，与扫描无关。迁移编辑器 = 移动文件夹 + 写对 secondaryInstallPath.json + 重启 Hub。
+15. **shell 写 PowerShell 的转义坑**：Git Bash 双引号里 `$_` 会被吃掉；printf 的 `\\\\` 会被折叠。复杂逻辑写成 `.ps1` 文件执行；配置文件用 Write 工具写。
 
 ## 操作流程
 
@@ -130,6 +135,47 @@ Write-Output "replaced $count occurrences"
 - **Hub 自动升级会覆盖 app.asar**，升级后若又跳国区，重跑补丁脚本即可（脚本自带备份保护）。
 - 版本没有 `-cN` 后缀不可信，永远以 `app.asar` 的域名 grep 为准。
 - 用户若日后切到日/美/新代理节点，其实不需要补丁也能工作；补丁是给"只有香港节点/无代理"场景的，两者共存无冲突。
+
+## 扩展任务 A：安装新编辑器到自定义盘（以 Unity 6 为例）
+
+### 查最新版本（绕过国区列表）
+
+用 Release API（不要用 Hub 的 releases 列表 —— 被地域重定向成国区列表，没有 Unity 6）：
+
+```bash
+curl -s "https://services.api.unity.com/unity/editor/release/v1/releases?limit=6&order=RELEASE_DATE_DESC&stream=LTS&platform=WINDOWS&architecture=X86_64"
+```
+
+取 `version` + `downloads[0].url`（官方直链 `download.unity3d.com/download_unity/<changeset>/...`）+ `downloadSize.value`。
+
+### 下载与校验
+
+直链对大陆/香港 IP 会 302 到 `download.unitychina.cn`（Unity 6 在那儿 404），**必须经日/美/新出口代理下载**。下载后双重校验：文件大小逐字节等于 `downloadSize.value` + `Get-AuthenticodeSignature` 状态 Valid。
+
+### 安装
+
+NSIS 静默安装，`/D` 指定目录（必须放最后、不加引号、不带尾反斜杠），目录结构要落在 Hub 布局上（`<盘>:\Unity\Hub\Editor\<版本>\Editor\Unity.exe`）：
+
+```powershell
+Start-Process 'UnitySetup64-6000.3.29f1.exe' -ArgumentList '/S','/D=A:\Unity\Hub\Editor\6000.3.29f1' -Wait
+```
+
+### 指定 Hub 安装/下载路径（大软件不装 C 盘）
+
+用 Write 工具写这两个文件（内容为合法 JSON 裸字符串，注意 `\\` 转义）：
+
+- `%APPDATA%\UnityHub\secondaryInstallPath.json` → `"A:\\Unity\\Hub\\Editor"`
+- `%APPDATA%\UnityHub\secondaryDownloadLocation.json` → 同上
+
+重启 Hub 后日志验证：`Installer:ReleaseFileIO read A:\...\modules.json` 出现且无 `customInstallLocation` 报错即成功。
+
+## 扩展任务 B：迁移已有编辑器到其它盘
+
+1. 关闭 Hub 进程。
+2. `robocopy "<源>\Hub\Editor\<版本>" "<目标>\Hub\Editor\<版本>" /E /MOVE /R:2 /W:5`（robocopy 退出码 ≤7 都算成功，1 = 正常复制）。编辑器是自包含的，移动后无需重装/重激活。
+3. 写对 `secondaryInstallPath.json`（见上文格式坑），重启 Hub。
+4. 验证：日志出现 `read <目标盘>\...\modules.json`，Installs 页显示全部编辑器；源盘目录清空。
+5. 注意：各编辑器的卸载注册表项仍指向旧 C 盘路径，属无害残留；真要卸载时手动删目录即可。
 
 ## 环境适配提示
 
